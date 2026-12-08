@@ -63,6 +63,7 @@ The <action> type attribute can be add,update,fix,remove.
       <!-- FIX -->
       <!-- ADD -->
       <!-- UPDATE -->
+      <action                  type="fix" dev="ggregory" due-to="Gary Gregory">Bump Apache Commons Parent from 107 to 108 (#548).</action>
     </release>
     <release version="6.14.1" date="2026-11-26" description="This is a feature and maintenance release. Java 8 or later is required.">
       <!-- FIX -->
