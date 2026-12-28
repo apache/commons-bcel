@@ -61,6 +61,17 @@ import org.apache.bcel.util.Args;
  */
 public abstract class Attribute implements Cloneable, Node {
 
+    /**
+     * The argument validation messages of each attribute class, built once because every attribute read from a class file needs them.
+     */
+    private static final ClassValue<String[]> MESSAGES = new ClassValue<String[]>() {
+        @Override
+        protected String[] computeValue(final Class<?> type) {
+            final String name = type.getSimpleName();
+            return new String[] {name + " name index", name + " attribute length"};
+        }
+    };
+
     private static final boolean debug = Boolean.getBoolean(Attribute.class.getCanonicalName() + ".debug"); // Debugging on/off
 
     /**
@@ -339,8 +350,9 @@ public abstract class Attribute implements Cloneable, Node {
      */
     protected Attribute(final byte tag, final int nameIndex, final int length, final ConstantPool constantPool) {
         this.tag = tag;
-        this.name_index = Args.requireU2(nameIndex, 0, constantPool.getLength(), getClass().getSimpleName() + " name index");
-        this.length = Args.requireU4(length, getClass().getSimpleName() + " attribute length");
+        final String[] messages = MESSAGES.get(getClass());
+        this.name_index = Args.requireU2(nameIndex, 0, constantPool.getLength(), messages[0]);
+        this.length = Args.requireU4(length, messages[1]);
         this.constant_pool = constantPool;
     }
 
