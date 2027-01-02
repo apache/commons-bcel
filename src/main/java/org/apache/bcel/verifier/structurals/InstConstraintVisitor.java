@@ -336,6 +336,38 @@ public class InstConstraintVisitor extends EmptyVisitor {
     }
 
     /**
+     * Tests whether the verifier treats one type as assignable to another, see The Java Virtual Machine Specification, 4.10.1.2.
+     *
+     * <p>
+     * This is more lenient than {@link ReferenceType#isAssignmentCompatibleWith(Type)}: an interface is treated like {@link Object}, because whether an object
+     * implements an interface is only checked at runtime.
+     * </p>
+     */
+    private boolean isAssignable(final Type from, final Type to) throws ClassNotFoundException {
+        if (from.equals(to) || from.equals(Type.NULL) || to.equals(Type.OBJECT)) {
+            return true;
+        }
+        if (to instanceof ArrayType) {
+            if (!(from instanceof ArrayType)) {
+                return false;
+            }
+            final Type fromElement = ((ArrayType) from).getElementType();
+            final Type toElement = ((ArrayType) to).getElementType();
+            return fromElement instanceof ReferenceType && toElement instanceof ReferenceType && isAssignable(fromElement, toElement);
+        }
+        final String toClassName = ((ObjectType) to).getClassName();
+        if (from instanceof ArrayType) {
+            for (final String element : Const.getInterfacesImplementedByArrays()) {
+                if (element.equals(toClassName)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return Repository.lookupClass(toClassName).isInterface() || Repository.instanceOf(((ObjectType) from).getClassName(), toClassName);
+    }
+
+    /**
      * The LocalVariables we're working on.
      *
      * @see #setFrame(Frame f)
@@ -357,6 +389,21 @@ public class InstConstraintVisitor extends EmptyVisitor {
             if (!Repository.instanceOf(((ObjectType) objectref).getClassName(), theClass)) {
                 constraintViolated(o, "The 'objectref' item '" + objectref + "' is not an instance of '" + theClass + "' as expected.");
             }
+        }
+    }
+
+    /**
+     * Assures a value of the initialized reference type 'from' can be used where the reference type 'to' is expected.
+     *
+     * @throws StructuralCodeConstraintException Thrown if the above constraint is not satisfied.
+     */
+    private void referenceTypeIsAssignable(final Instruction o, final Type from, final Type to) {
+        try {
+            if (!isAssignable(from, to)) {
+                constraintViolated(o, "Expecting a '" + to + "' but found a '" + from + "' on the stack (which is not assignment compatible).");
+            }
+        } catch (final ClassNotFoundException e) {
+            throw new AssertionViolatedException("Missing class: " + e, e);
         }
     }
 
@@ -452,10 +499,7 @@ public class InstConstraintVisitor extends EmptyVisitor {
         if (!(value instanceof ReferenceType)) {
             constraintViolated(o, "The 'value' is not of a ReferenceType but of type " + value + ".");
         }
-        // } else {
-            // referenceTypeIsInitialized(o, (ReferenceType) value);
-        // }
-        //
+        referenceTypeIsInitialized(o, (ReferenceType) value);
         // Don't bother further with "referenceTypeIsInitialized()", there are no arrays
         // of an uninitialized object type.
         if (arrayrefOfArrayType(o, arrayref) && !(((ArrayType) arrayref).getElementType() instanceof ReferenceType)) {
@@ -665,9 +709,7 @@ public class InstConstraintVisitor extends EmptyVisitor {
         if (!(objectref instanceof ReferenceType)) {
             constraintViolated(o, "The 'objectref' is not of a ReferenceType but of type " + objectref + ".");
         }
-        // else{
-        // referenceTypeIsInitialized(o, (ReferenceType) objectref);
-        // }
+        referenceTypeIsInitialized(o, (ReferenceType) objectref);
         // The unsigned indexbyte1 and indexbyte2 are used to construct an index into the runtime constant pool of the
         // current class (�3.6), where the value of the index is (indexbyte1 << 8) | indexbyte2. The runtime constant
         // pool item at the index must be a symbolic reference to a class, array, or interface type.
@@ -1555,9 +1597,7 @@ public class InstConstraintVisitor extends EmptyVisitor {
         if (!(objectref instanceof ReferenceType)) {
             constraintViolated(o, "The 'objectref' is not of a ReferenceType but of type " + objectref + ".");
         }
-        // else{
-        // referenceTypeIsInitialized(o, (ReferenceType) objectref);
-        // }
+        referenceTypeIsInitialized(o, (ReferenceType) objectref);
         // The unsigned indexbyte1 and indexbyte2 are used to construct an index into the runtime constant pool of the
         // current class (�3.6), where the value of the index is (indexbyte1 << 8) | indexbyte2. The runtime constant
         // pool item at the index must be a symbolic reference to a class, array, or interface type.
@@ -1622,15 +1662,8 @@ public class InstConstraintVisitor extends EmptyVisitor {
             }
             if (!fromStack.equals(fromDesc)) {
                 if (fromStack instanceof ReferenceType && fromDesc instanceof ReferenceType) {
-                    final ReferenceType rFromStack = (ReferenceType) fromStack;
-                    // ReferenceType rFromDesc = (ReferenceType) fromDesc;
-                    // TODO: This can only be checked when using Staerk-et-al's "set of object types"
-                    // instead of a "wider cast object type" created during verification.
-                    // if ( ! rFromStack.isAssignmentCompatibleWith(rFromDesc) ) {
-                    // constraintViolated(o, "Expecting a '"+fromDesc+"' but found a '"+fromStack+
-                    // "' on the stack (which is not assignment compatible).");
-                    // }
-                    referenceTypeIsInitialized(o, rFromStack);
+                    referenceTypeIsInitialized(o, (ReferenceType) fromStack);
+                    referenceTypeIsAssignable(o, fromStack, fromDesc);
                 } else {
                     constraintViolated(o, "Expecting a '" + fromDesc + "' but found a '" + fromStack + "' on the stack.");
                 }
@@ -1731,6 +1764,8 @@ public class InstConstraintVisitor extends EmptyVisitor {
             String objRefClassName = null;
             if (!o.getMethodName(cpg).equals(Const.CONSTRUCTOR_NAME)) {
                 referenceTypeIsInitialized(o, (ReferenceType) objref);
+                // The objectref must also be assignable to the current class, not only to the class named by the method reference.
+                referenceTypeIsAssignable(o, objref, ObjectType.getInstance(mg.getClassName()));
                 if (!(objref instanceof ObjectType)) {
                     if (!(objref instanceof ArrayType)) { // could be a ReturnaddressType
                         constraintViolated(o, "Expecting an ObjectType as 'objectref' on the stack, not a '" + objref + "'.");
