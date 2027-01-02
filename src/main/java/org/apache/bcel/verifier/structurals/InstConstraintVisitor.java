@@ -281,6 +281,24 @@ public class InstConstraintVisitor extends EmptyVisitor {
         }
     }
 
+    /**
+     * Checks the reference operand and target type shared by {@code checkcast} and {@code instanceof}.
+     *
+     * @param o The instruction to verify.
+     * @throws StructuralCodeConstraintException Thrown if the operand is invalid or the constant pool entry is not a {@link ConstantClass}.
+     */
+    private void checkCastOrInstanceOf(final CPInstruction o) {
+        final Type objectref = stack().peek();
+        if (!(objectref instanceof ReferenceType)) {
+            constraintViolated(o, "The 'objectref' is not of a ReferenceType but of type " + objectref + ".");
+        }
+        referenceTypeIsInitialized(o, (ReferenceType) objectref);
+        final Constant c = cpg.getConstant(o.getIndex());
+        if (!(c instanceof ConstantClass)) {
+            constraintViolated(o, "The Constant at 'index' is not a ConstantClass, but '" + c + "'.");
+        }
+    }
+
     private void checkTypeConstraint(final Type expected, final Instruction o, final int depth) {
         final Type peek = stack().peek(depth);
         if (!Objects.equals(expected, peek)) {
@@ -441,7 +459,15 @@ public class InstConstraintVisitor extends EmptyVisitor {
     }
 
     /**
-     * Ensures the specific preconditions of the said instruction.
+     * Checks that {@code aastore} stores an initialized reference or {@code null} into a reference array.
+     *
+     * <p>
+     * The index must be an {@code int}. Verification permits a null array reference. The JVM checks the array reference for null and the value for
+     * assignment compatibility with the array component type at run time.
+     * </p>
+     *
+     * @param o The instruction to verify.
+     * @throws StructuralCodeConstraintException Thrown if the array reference, index, or value violates these constraints.
      */
     @Override
     public void visitAASTORE(final AASTORE o) {
@@ -452,17 +478,11 @@ public class InstConstraintVisitor extends EmptyVisitor {
         if (!(value instanceof ReferenceType)) {
             constraintViolated(o, "The 'value' is not of a ReferenceType but of type " + value + ".");
         }
-        // } else {
-            // referenceTypeIsInitialized(o, (ReferenceType) value);
-        // }
-        //
-        // Don't bother further with "referenceTypeIsInitialized()", there are no arrays
-        // of an uninitialized object type.
+        referenceTypeIsInitialized(o, (ReferenceType) value);
         if (arrayrefOfArrayType(o, arrayref) && !(((ArrayType) arrayref).getElementType() instanceof ReferenceType)) {
             constraintViolated(o, "The 'arrayref' does not refer to an array with elements of a ReferenceType but to an array of "
                 + ((ArrayType) arrayref).getElementType() + ".");
         }
-        // No check for array element assignment compatibility. This is done at runtime.
     }
 
     /**
@@ -656,25 +676,14 @@ public class InstConstraintVisitor extends EmptyVisitor {
     }
 
     /**
-     * Ensures the specific preconditions of the said instruction.
+     * Checks that {@code checkcast} operates on an initialized reference or {@code null} and names a target type in the constant pool.
+     *
+     * @param o The instruction to verify.
+     * @throws StructuralCodeConstraintException Thrown if the operand is invalid or the constant pool entry is not a {@link ConstantClass}.
      */
     @Override
     public void visitCHECKCAST(final CHECKCAST o) {
-        // The objectref must be of type reference.
-        final Type objectref = stack().peek(0);
-        if (!(objectref instanceof ReferenceType)) {
-            constraintViolated(o, "The 'objectref' is not of a ReferenceType but of type " + objectref + ".");
-        }
-        // else{
-        // referenceTypeIsInitialized(o, (ReferenceType) objectref);
-        // }
-        // The unsigned indexbyte1 and indexbyte2 are used to construct an index into the runtime constant pool of the
-        // current class (�3.6), where the value of the index is (indexbyte1 << 8) | indexbyte2. The runtime constant
-        // pool item at the index must be a symbolic reference to a class, array, or interface type.
-        final Constant c = cpg.getConstant(o.getIndex());
-        if (!(c instanceof ConstantClass)) {
-            constraintViolated(o, "The Constant at 'index' is not a ConstantClass, but '" + c + "'.");
-        }
+        checkCastOrInstanceOf(o);
     }
 
     /**
@@ -1546,25 +1555,14 @@ public class InstConstraintVisitor extends EmptyVisitor {
     }
 
     /**
-     * Ensures the specific preconditions of the said instruction.
+     * Checks that {@code instanceof} operates on an initialized reference or {@code null} and names a target type in the constant pool.
+     *
+     * @param o The instruction to verify.
+     * @throws StructuralCodeConstraintException Thrown if the operand is invalid or the constant pool entry is not a {@link ConstantClass}.
      */
     @Override
     public void visitINSTANCEOF(final INSTANCEOF o) {
-        // The objectref must be of type reference.
-        final Type objectref = stack().peek(0);
-        if (!(objectref instanceof ReferenceType)) {
-            constraintViolated(o, "The 'objectref' is not of a ReferenceType but of type " + objectref + ".");
-        }
-        // else{
-        // referenceTypeIsInitialized(o, (ReferenceType) objectref);
-        // }
-        // The unsigned indexbyte1 and indexbyte2 are used to construct an index into the runtime constant pool of the
-        // current class (�3.6), where the value of the index is (indexbyte1 << 8) | indexbyte2. The runtime constant
-        // pool item at the index must be a symbolic reference to a class, array, or interface type.
-        final Constant c = cpg.getConstant(o.getIndex());
-        if (!(c instanceof ConstantClass)) {
-            constraintViolated(o, "The Constant at 'index' is not a ConstantClass, but '" + c + "'.");
-        }
+        checkCastOrInstanceOf(o);
     }
 
     /**
