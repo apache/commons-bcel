@@ -20,12 +20,16 @@
 package org.apache.bcel.verifier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.Serializable;
 
 import org.apache.bcel.Const;
 import org.apache.bcel.Repository;
 import org.apache.bcel.generic.ArrayType;
 import org.apache.bcel.generic.ClassGen;
 import org.apache.bcel.generic.ConstantPoolGen;
+import org.apache.bcel.generic.InstructionConst;
 import org.apache.bcel.generic.InstructionFactory;
 import org.apache.bcel.generic.InstructionList;
 import org.apache.bcel.generic.MethodGen;
@@ -36,6 +40,56 @@ import org.junit.jupiter.api.condition.DisabledForJreRange;
 import org.junit.jupiter.api.condition.JRE;
 
 class VerifierInvokeTest extends AbstractVerifierTest {
+
+    /**
+     * Target of the generated invokeinterface instructions.
+     */
+    public interface ArgumentTypes {
+
+        void array(Number[] argument);
+
+        void number(Number argument);
+
+        void runnable(Runnable argument);
+
+        void serializable(Serializable argument);
+    }
+
+    private static final String SPECIAL_CALLER = TEST_PACKAGE + "InvokeSpecialCaller";
+
+    private static final String SPECIAL_CALLER_SUBCLASS = TEST_PACKAGE + "InvokeSpecialCallerSubclass";
+
+    /**
+     * Verifies a call to an {@link ArgumentTypes} method that declares one parameter type and is passed another.
+     */
+    private void assertInvokeInterfaceArgument(final String name, final Type declared, final Type passed, final boolean accepted)
+        throws ClassNotFoundException {
+        final String className = TEST_PACKAGE + "InvokeInterfaceCaller";
+        final String owner = ArgumentTypes.class.getName();
+        final ClassGen classGen = new ClassGen(className, "java.lang.Object", "InvokeInterfaceCaller.java", Const.ACC_PUBLIC | Const.ACC_SUPER, null);
+        final InstructionList instructions = new InstructionList();
+        instructions.append(InstructionConst.ALOAD_0);
+        instructions.append(passed == Type.NULL ? InstructionConst.ACONST_NULL : InstructionConst.ALOAD_1);
+        instructions.append(new InstructionFactory(classGen).createInvoke(owner, name, Type.VOID, new Type[] { declared }, Const.INVOKEINTERFACE));
+        instructions.append(InstructionConst.RETURN);
+        final Type parameter = passed == Type.NULL ? Type.OBJECT : passed;
+        assertPass3b(classGen, instructions, new Type[] { new ObjectType(owner), parameter }, accepted);
+    }
+
+    /**
+     * Verifies {@code Thread.run()} called with invokespecial from a subclass of {@link Thread}.
+     */
+    private void assertInvokeSpecialObjectref(final Type objectref, final boolean accepted) throws ClassNotFoundException {
+        final ClassGen subclass = new ClassGen(SPECIAL_CALLER_SUBCLASS, SPECIAL_CALLER, "InvokeSpecialCallerSubclass.java",
+            Const.ACC_PUBLIC | Const.ACC_SUPER, null);
+        Repository.addClass(subclass.getJavaClass());
+        final ClassGen classGen = new ClassGen(SPECIAL_CALLER, "java.lang.Thread", "InvokeSpecialCaller.java", Const.ACC_PUBLIC | Const.ACC_SUPER, null);
+        final InstructionList instructions = new InstructionList();
+        instructions.append(objectref == Type.NULL ? InstructionConst.ACONST_NULL : InstructionConst.ALOAD_0);
+        instructions.append(new InstructionFactory(classGen).createInvoke("java.lang.Thread", "run", Type.VOID, Type.NO_ARGS, Const.INVOKESPECIAL));
+        instructions.append(InstructionConst.RETURN);
+        assertPass3b(classGen, instructions, objectref == Type.NULL ? Type.NO_ARGS : new Type[] { objectref }, accepted);
+    }
 
     private void assertInvokeVirtual(final String owner, final String name, final Type returnType, final Type[] argumentTypes,
         final boolean accepted) throws ClassNotFoundException {
@@ -75,6 +129,74 @@ class VerifierInvokeTest extends AbstractVerifierTest {
             Repository.removeClass(className);
             VerifierFactory.clear();
         }
+    }
+
+    /**
+     * Adds a static method to the class and asserts that it passes all passes up to 3a, and that pass 3b gives the expected result.
+     */
+    private void assertPass3b(final ClassGen classGen, final InstructionList instructions, final Type[] parameters, final boolean accepted)
+        throws ClassNotFoundException {
+        final MethodGen method = new MethodGen(Const.ACC_PUBLIC | Const.ACC_STATIC, Type.VOID, parameters, null, "call", classGen.getClassName(),
+            instructions, classGen.getConstantPool());
+        method.setMaxStack();
+        method.setMaxLocals();
+        classGen.addMethod(method.getMethod());
+        Repository.addClass(classGen.getJavaClass());
+        VerifierFactory.clear();
+        final Verifier verifier = VerifierFactory.getVerifier(classGen.getClassName());
+        assertEquals(VerificationResult.VR_OK, verifier.doPass1());
+        assertEquals(VerificationResult.VR_OK, verifier.doPass2());
+        assertEquals(VerificationResult.VR_OK, verifier.doPass3a(0));
+        final VerificationResult result = verifier.doPass3b(0);
+        if (accepted) {
+            assertEquals(VerificationResult.VR_OK, result);
+        } else {
+            assertEquals(VerificationResult.VERIFIED_REJECTED, result.getStatus());
+            assertTrue(result.getMessage().contains("not assignment compatible"), result::getMessage);
+        }
+    }
+
+    @Test
+    void testInvokeInterfaceArrayArgument() throws ClassNotFoundException {
+        final Type numbers = new ArrayType("java.lang.Number", 1);
+        assertInvokeInterfaceArgument("array", numbers, numbers, true);
+        assertInvokeInterfaceArgument("array", numbers, new ArrayType("java.lang.Integer", 1), true);
+        assertInvokeInterfaceArgument("array", numbers, Type.NULL, true);
+        assertInvokeInterfaceArgument("array", numbers, new ArrayType(Type.STRING, 1), false);
+        assertInvokeInterfaceArgument("array", numbers, new ArrayType(Type.INT, 1), false);
+        assertInvokeInterfaceArgument("array", numbers, Type.OBJECT, false);
+    }
+
+    @Test
+    void testInvokeInterfaceClassArgument() throws ClassNotFoundException {
+        final Type number = new ObjectType("java.lang.Number");
+        assertInvokeInterfaceArgument("number", number, number, true);
+        assertInvokeInterfaceArgument("number", number, new ObjectType("java.lang.Integer"), true);
+        assertInvokeInterfaceArgument("number", number, Type.NULL, true);
+        assertInvokeInterfaceArgument("number", number, Type.STRING, false);
+        assertInvokeInterfaceArgument("number", number, Type.OBJECT, false);
+        assertInvokeInterfaceArgument("number", number, new ArrayType(number, 1), false);
+    }
+
+    /**
+     * The verifier treats interfaces like {@link Object}, except that an array only implements {@link Cloneable} and {@link Serializable}.
+     */
+    @Test
+    void testInvokeInterfaceInterfaceArgument() throws ClassNotFoundException {
+        final Type runnable = new ObjectType("java.lang.Runnable");
+        assertInvokeInterfaceArgument("runnable", runnable, new ObjectType("java.lang.Thread"), true);
+        assertInvokeInterfaceArgument("runnable", runnable, Type.STRING, true);
+        assertInvokeInterfaceArgument("runnable", runnable, Type.NULL, true);
+        assertInvokeInterfaceArgument("runnable", runnable, new ArrayType(Type.INT, 1), false);
+        assertInvokeInterfaceArgument("serializable", new ObjectType("java.io.Serializable"), new ArrayType(Type.INT, 1), true);
+    }
+
+    @Test
+    void testInvokeSpecialObjectref() throws ClassNotFoundException {
+        assertInvokeSpecialObjectref(new ObjectType(SPECIAL_CALLER), true);
+        assertInvokeSpecialObjectref(new ObjectType(SPECIAL_CALLER_SUBCLASS), true);
+        assertInvokeSpecialObjectref(Type.NULL, true);
+        assertInvokeSpecialObjectref(new ObjectType("java.lang.Thread"), false);
     }
 
     @Test
