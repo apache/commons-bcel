@@ -22,6 +22,7 @@ package org.apache.bcel.classfile;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
@@ -55,6 +56,18 @@ public class AttributeTest {
         public Attribute copy(final ConstantPool constantPool) {
             return new TestAttribute(getTag(), getNameIndex(), getLength(), constantPool);
         }
+    }
+
+    /**
+     * Keeps the name of the attribute class in the validation messages of the constructor.
+     */
+    @Test
+    public void testConstructorValidationMessages() {
+        final ConstantPool constantPool = new ConstantPool(new Constant[1]);
+        final ClassFormatException nameIndex = assertThrows(ClassFormatException.class, () -> new TestAttribute(Const.ATTR_UNKNOWN, 2, 0, constantPool));
+        assertTrue(nameIndex.getMessage().startsWith("TestAttribute name index"), nameIndex.getMessage());
+        final ClassFormatException length = assertThrows(ClassFormatException.class, () -> new TestAttribute(Const.ATTR_UNKNOWN, 0, -1, constantPool));
+        assertTrue(length.getMessage().startsWith("TestAttribute attribute length"), length.getMessage());
     }
 
     @Test
