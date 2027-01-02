@@ -19,18 +19,25 @@
 
 package org.apache.bcel.verifier;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.apache.bcel.Const;
 import org.apache.bcel.Repository;
 import org.apache.bcel.generic.ArrayType;
 import org.apache.bcel.generic.ClassGen;
 import org.apache.bcel.generic.ConstantPoolGen;
+import org.apache.bcel.generic.INVOKEVIRTUAL;
 import org.apache.bcel.generic.InstructionFactory;
 import org.apache.bcel.generic.InstructionList;
 import org.apache.bcel.generic.MethodGen;
 import org.apache.bcel.generic.ObjectType;
 import org.apache.bcel.generic.Type;
+import org.apache.bcel.verifier.exc.StructuralCodeConstraintException;
+import org.apache.bcel.verifier.structurals.Frame;
+import org.apache.bcel.verifier.structurals.InstConstraintVisitor;
+import org.apache.bcel.verifier.structurals.UninitializedObjectType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledForJreRange;
 import org.junit.jupiter.api.condition.JRE;
@@ -75,6 +82,49 @@ class VerifierInvokeTest extends AbstractVerifierTest {
             Repository.removeClass(className);
             VerifierFactory.clear();
         }
+    }
+
+    /**
+     * Tests that {@code invokevirtual Object.equals(Object)} still rejects a primitive argument.
+     */
+    @Test
+    void testInvokeVirtualInvalidObjectArgument() {
+        assertThrows(StructuralCodeConstraintException.class, () -> verifyInvokeVirtual(Type.OBJECT, "equals", "(Ljava/lang/Object;)Z", Type.OBJECT, Type.INT));
+    }
+
+    /**
+     * Tests that {@code invokevirtual String.length()} still rejects a receiver typed as {@link Object}.
+     */
+    @Test
+    void testInvokeVirtualSpecificReceiver() {
+        assertThrows(StructuralCodeConstraintException.class, () -> verifyInvokeVirtual(Type.STRING, "length", "()I", Type.OBJECT));
+    }
+
+    /**
+     * Tests that {@code invokevirtual Object.hashCode()} still rejects an uninitialized receiver.
+     */
+    @Test
+    void testInvokeVirtualUninitializedReceiver() {
+        final UninitializedObjectType receiver = new UninitializedObjectType(Type.OBJECT);
+        assertThrows(StructuralCodeConstraintException.class, () -> verifyInvokeVirtual(Type.OBJECT, "hashCode", "()I", receiver));
+    }
+
+    /**
+     * Tests passing an instance of an unavailable class to {@code invokevirtual Object.equals(Object)}.
+     */
+    @Test
+    void testInvokeVirtualUnresolvedArgument() {
+        final ObjectType argument = ObjectType.getInstance(TEST_PACKAGE + "Missing");
+        assertDoesNotThrow(() -> verifyInvokeVirtual(Type.OBJECT, "equals", "(Ljava/lang/Object;)Z", Type.OBJECT, argument));
+    }
+
+    /**
+     * Tests invoking {@code Object.hashCode()} without resolving the receiver's class.
+     */
+    @Test
+    void testInvokeVirtualUnresolvedReceiver() {
+        final ObjectType receiver = ObjectType.getInstance(TEST_PACKAGE + "Missing");
+        assertDoesNotThrow(() -> verifyInvokeVirtual(Type.OBJECT, "hashCode", "()I", receiver));
     }
 
     @Test
@@ -123,5 +173,25 @@ class VerifierInvokeTest extends AbstractVerifierTest {
         assertInvokeVirtual("java.lang.invoke.VarHandle", "set", Type.VOID, new Type[] { Type.OBJECT, Type.INT }, true);
         assertInvokeVirtual("java.lang.invoke.VarHandle", "compareAndSet", Type.BOOLEAN, new Type[] { Type.OBJECT, Type.INT, Type.INT }, true);
         assertInvokeVirtual("java.lang.invoke.VarHandle", "toString", Type.INT, Type.NO_ARGS, false);
+    }
+
+    /**
+     * Checks an {@code invokevirtual} instruction against a frame containing the supplied operands.
+     *
+     * @param owner The class named by the method reference.
+     * @param name The method name.
+     * @param descriptor The method descriptor.
+     * @param operands The receiver followed by the arguments, each occupying one stack slot.
+     */
+    private void verifyInvokeVirtual(final ObjectType owner, final String name, final String descriptor, final Type... operands) {
+        final ConstantPoolGen pool = new ConstantPoolGen();
+        final Frame frame = new Frame(0, operands.length);
+        for (final Type operand : operands) {
+            frame.getStack().push(operand);
+        }
+        final InstConstraintVisitor visitor = new InstConstraintVisitor();
+        visitor.setConstantPoolGen(pool);
+        visitor.setFrame(frame);
+        new INVOKEVIRTUAL(pool.addMethodref(owner.getClassName(), name, descriptor)).accept(visitor);
     }
 }

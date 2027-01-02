@@ -1772,7 +1772,15 @@ public class InstConstraintVisitor extends EmptyVisitor {
     }
 
     /**
-     * Ensures the specific preconditions of the said instruction.
+     * Checks the arguments and receiver of an {@code invokevirtual} instruction.
+     *
+     * <p>
+     * The receiver must be an initialized reference or {@code null}. When the method reference names {@link Object}, checking the receiver requires
+     * no class hierarchy lookup.
+     * </p>
+     *
+     * @param o The instruction to verify.
+     * @throws StructuralCodeConstraintException Thrown if the arguments, receiver, or return type violate a structural constraint.
      */
     @Override
     public void visitINVOKEVIRTUAL(final INVOKEVIRTUAL o) {
@@ -1797,7 +1805,7 @@ public class InstConstraintVisitor extends EmptyVisitor {
             }
             final String objRefClassName = ((ObjectType) objref).getClassName();
             final String theClass = o.getClassName(cpg);
-            if (objref != GENERIC_ARRAY && !Repository.instanceOf(objRefClassName, theClass)) {
+            if (objref != GENERIC_ARRAY && !Type.OBJECT.getClassName().equals(theClass) && !Repository.instanceOf(objRefClassName, theClass)) {
                 constraintViolated(o, "The 'objref' item '" + objref + "' does not implement '" + theClass + "' as expected.");
             }
         } catch (final ClassNotFoundException e) {

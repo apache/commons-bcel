@@ -78,18 +78,21 @@ public abstract class ReferenceType extends Type {
     }
 
     /**
-     * Gets the first common superclass (narrowest ReferenceType referencing a class, not an
-     * interface). If one of the types is a superclass of the other, the former is returned. If "this" is NULL, then t
-     * is returned. If t is NULL, then "this" is returned. If "this" equals t ['this.equals(t)'] "this" is returned. If
-     * "this" or t is an ArrayType, then {@link #OBJECT} is returned; unless their dimensions match. Then an ArrayType of the
-     * same number of dimensions is returned, with its basic type being the first common superclass of the basic types of
-     * "this" and t. If "this" or t is a ReferenceType referencing an interface, then {@link #OBJECT} is returned. If not all of
-     * the two classes' superclasses cannot be found, "null" is returned. See the JVM specification edition 2, "�4.9.2 The
-     * Bytecode Verifier".
+     * Gets the first common superclass of this type and the given type.
+     *
+     * <p>
+     * Equal types merge to that type, and {@link #NULL} merges to the other type. For distinct, non-null types, merging a class or interface
+     * with {@link #OBJECT} yields {@link #OBJECT} without resolving either type. Other merges involving an interface also yield {@link #OBJECT}.
+     * </p>
+     *
+     * <p>
+     * After the equality and null checks, a merge involving an array yields {@link #OBJECT} unless both types are arrays with the same number of
+     * dimensions and {@link ObjectType} basic types. In that case, the result retains the dimensions and merges the basic types using the same rules.
+     * </p>
      *
      * @param t The other type.
-     * @return The first common superclass.
-     * @throws ClassNotFoundException Thrown on failure to find superclasses of this type, or the type passed as a parameter.
+     * @return The first common superclass, or {@code null} if none is found.
+     * @throws ClassNotFoundException Thrown if a class or interface required to determine the common superclass cannot be found.
      */
     public ReferenceType getFirstCommonSuperclass(final ReferenceType t) throws ClassNotFoundException {
         if (equals(NULL)) {
@@ -121,6 +124,9 @@ public abstract class ReferenceType extends Type {
     }
 
     private ReferenceType getFirstCommonSuperclassInternal(final ReferenceType t) throws ClassNotFoundException {
+        if (this instanceof ObjectType && t instanceof ObjectType && (OBJECT.equals(this) || OBJECT.equals(t))) {
+            return OBJECT;
+        }
         if (this instanceof ObjectType && ((ObjectType) this).referencesInterfaceExact()
             || t instanceof ObjectType && ((ObjectType) t).referencesInterfaceExact()) {
             return OBJECT;
@@ -155,11 +161,15 @@ public abstract class ReferenceType extends Type {
     }
 
     /**
-     * Tests whether this type is assignment compatible with another type t as defined in the JVM specification; see the
-     * AASTORE definition there.
+     * Tests whether this type is assignment compatible with the given type as defined for {@code aastore} in the JVM specification.
+     *
+     * <p>
+     * Class, interface, and array types are assignable to {@link #OBJECT} without resolving either type.
+     * This also applies when checking the component types of reference arrays.
+     * </p>
      *
      * @param t The other type.
-     * @return true iff this is assignment compatible with another type t.
+     * @return Whether this type is assignment compatible with {@code t}.
      * @throws ClassNotFoundException Thrown if any classes or interfaces required to determine assignment compatibility can't be
      *         found.
      */
@@ -170,6 +180,9 @@ public abstract class ReferenceType extends Type {
         final ReferenceType T = (ReferenceType) t;
         if (equals(NULL)) {
             return true; // This is not explicitly stated, but clear. Isn't it?
+        }
+        if (OBJECT.equals(T)) {
+            return this instanceof ObjectType || this instanceof ArrayType;
         }
         /*
          * If this is a class type then
@@ -190,34 +203,15 @@ public abstract class ReferenceType extends Type {
                 return true;
             }
         }
-        /*
-         * If this is an interface type, then:
-         */
+        // For an interface, the remaining targets are the same interface and its superinterfaces.
         if (this instanceof ObjectType && ((ObjectType) this).referencesInterfaceExact()) {
-            /*
-             * If T is a class type, then T must be Object (�2.4.7).
-             */
-            if (T instanceof ObjectType && ((ObjectType) T).referencesClassExact() && T.equals(OBJECT)) {
-                return true;
-            }
-            /*
-             * If T is an interface type, then T must be the same interface as this or a superinterface of this (�2.13.2).
-             */
-            if (T instanceof ObjectType && ((ObjectType) T).referencesInterfaceExact()
-                && (equals(T) || Repository.implementationOf(((ObjectType) this).getClassName(), ((ObjectType) T).getClassName()))) {
-                return true;
-            }
+            return T instanceof ObjectType && ((ObjectType) T).referencesInterfaceExact()
+                && (equals(T) || Repository.implementationOf(((ObjectType) this).getClassName(), ((ObjectType) T).getClassName()));
         }
         /*
          * If this is an array type, namely, the type SC[], that is, an array of components of type SC, then:
          */
         if (this instanceof ArrayType) {
-            /*
-             * If T is a class type, then T must be Object (�2.4.7).
-             */
-            if (T instanceof ObjectType && ((ObjectType) T).referencesClassExact() && T.equals(OBJECT)) {
-                return true;
-            }
             /*
              * If T is an array type TC[], that is, an array of components of type TC, then one of the following must be true:
              */
